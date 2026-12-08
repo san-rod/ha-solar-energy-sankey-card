@@ -9,7 +9,7 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 
 const COLORS = {
   solar: "#FACC15",
@@ -283,8 +283,15 @@ class EnergySankeyCard extends HTMLElement {
     const $ = (id) => this.shadowRoot.getElementById(id);
 
     const pv = Math.max(0, this._kw(c.solar_power, c.solar_invert) ?? 0);
-    const bat = this._kw(c.battery_power, c.battery_invert) ?? 0; // + descarga, - carga
     const grid = this._kw(c.grid_power, c.grid_invert) ?? 0; // + importa, - exporta
+    const loadSensor = this._kw(c.load_power, false);
+    // bateria: do sensor, ou calculada pelo balanço (casa - solar - rede) quando só há sensor da casa
+    const derived = !c.battery_power && loadSensor !== null;
+    let bat = derived
+      ? loadSensor - pv - grid
+      : this._kw(c.battery_power, c.battery_invert) ?? 0; // + descarga, - carga
+    if (Math.abs(bat) < (c.battery_deadband ?? 0.05)) bat = 0;
+    const hasBat = !!c.battery_power || derived;
     const soc = this._num(c.battery_soc);
 
     const discharge = Math.max(0, bat);
@@ -292,7 +299,7 @@ class EnergySankeyCard extends HTMLElement {
     const gridIn = Math.max(0, grid);
     const gridOut = Math.max(0, -grid);
 
-    let load = this._kw(c.load_power, false);
+    let load = loadSensor;
     if (load === null) load = Math.max(0, pv + discharge + gridIn - charge - gridOut);
 
     // repartição sankey
@@ -339,8 +346,8 @@ class EnergySankeyCard extends HTMLElement {
     const pct = $("bat_pct");
     pct.textContent = soc === null ? "–" : `${Math.round(soc)}%`;
     pct.setAttribute("fill", socColor);
-    $("bat_lbl").textContent = !c.battery_power ? "Bateria" : charge > MIN_KW ? "A carregar" : discharge > MIN_KW ? "A descarregar" : "Em repouso";
-    $("bat_val").textContent = c.battery_power ? `${this._fmt(Math.abs(bat))} kW` : "";
+    $("bat_lbl").textContent = !hasBat ? "Bateria" : charge > MIN_KW ? "A carregar" : discharge > MIN_KW ? "A descarregar" : "Em repouso";
+    $("bat_val").textContent = hasBat ? `${this._fmt(Math.abs(bat))} kW` : "";
 
     // rede
     const gridColor = gridIn > MIN_KW ? COLORS.gridIn : gridOut > MIN_KW ? COLORS.gridOut : COLORS.idle;
