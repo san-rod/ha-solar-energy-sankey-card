@@ -1,1 +1,124 @@
-# ha-solar-energy-sankey-card
+# Solar Energy Sankey Card
+
+A custom Home Assistant Lovelace card that shows your home's energy flow in real time, drawn as animated sankey bands.
+
+- **Solar** on top, with a ring showing current production as a share of your panels' peak power (kWp).
+- **House** in the centre, with the current load inside.
+- **Battery** on the left, with a state-of-charge ring coloured red / yellow / green.
+- **Grid** at the bottom: purple when importing, red when exporting.
+- **Appliances** on the right (EV charger, washing machine, dishwasher, water heater, AC, …):
+  - blue with a sankey band while running,
+  - yellow when there is enough surplus to switch it on,
+  - grey when there is not.
+- Band width is proportional to power, and the bands are animated in the direction of the flow.
+- Footer with today's totals: consumption (and cost), solar, imported and exported energy.
+- Tap any circle or total to open that entity's history.
+
+> The card's labels are in Portuguese (e.g. "Casa", "Rede · a exportar"). The footer labels can be changed with the `*_label` options.
+
+## Installation
+
+### HACS (custom repository)
+1. HACS > ⋮ (top right) > **Custom repositories**.
+2. Add this repository's URL, category **Dashboard**, and click **Add**.
+3. Find **Solar Energy Sankey Card** in HACS and click **Download**.
+4. Refresh your browser (Ctrl+F5). In the companion app: Settings > Companion app > Debugging > Reset frontend cache.
+
+### Manual
+1. Copy the card's `.js` file to `/config/www/`.
+2. Settings > Dashboards > ⋮ > **Resources** > **Add resource**:
+   - URL: `/local/<file-name>.js?v=1`
+   - Resource type: **JavaScript module**
+   (If you don't see "Resources", turn on Advanced mode in your user profile.)
+3. Refresh your browser.
+
+### Updating
+- HACS: open the card > ⋮ > **Update information** > **Download**, then clear the cache.
+- Manual: replace the file and bump the resource version (`?v=2`, `?v=3`, …).
+
+## Configuration
+
+Edit your dashboard > **Add card** > **Manual**, and paste:
+
+```yaml
+type: custom:energy-sankey-card
+solar_power: sensor.inverter_pv_power
+solar_max: 5
+load_power: sensor.inverter_load_power
+battery_soc: sensor.inverter_battery_soc
+grid_power: sensor.grid_meter_power
+grid_invert: true
+energy_today: sensor.load_energy_today
+cost_today: sensor.energy_cost_today
+solar_today: sensor.solar_energy_today
+import_today: sensor.grid_import_today
+export_today: sensor.grid_export_today
+appliances:
+  - type: car
+    icon: mdi:car-electric
+    power: 2.3
+    # entity: sensor.ev_charger_power
+  - type: washer
+    icon: mdi:washing-machine
+    power: 0.5
+  - type: dishwasher
+    icon: mdi:dishwasher
+    power: 1.2
+  - type: water_heater
+    icon: mdi:water-boiler
+    power: 1.5
+  - type: ac
+    icon: mdi:air-conditioner
+    power: 1.0
+```
+
+Power sensors can be in W or kW; the card converts them using each sensor's unit.
+
+### Sign conventions
+The card works internally with:
+- `grid_power`: positive = importing, negative = exporting. If your meter reports the opposite (negative = consumption from the grid), set `grid_invert: true`.
+- `battery_power`: positive = discharging, negative = charging. If yours is the opposite, set `battery_invert: true`.
+
+### Battery power from the energy balance
+If you don't have a reliable battery power sensor, leave out `battery_power` and set `load_power`. The card then calculates battery power as **load − solar − grid**.
+
+### Appliances
+| Option | Description | Default |
+|---|---|---|
+| `type` | `car`, `washer`, `dishwasher`, `water_heater`, `ac` (any other value shows a plug icon) | `plug` |
+| `icon` | Any Home Assistant icon, e.g. `mdi:car-electric`. Without it, the card's built-in drawing is used | built-in |
+| `power` | Typical power in kW while running; used to decide whether the surplus is enough | 1 |
+| `entity` | Power sensor (W or kW), or a `switch` / `binary_sensor` (`on` = running at the typical power) | none |
+| `on_threshold` | Above this value (kW) the appliance counts as running | 0.03 |
+
+Up to 6 appliances. Without `appliances`, the five default ones above are shown.
+
+**Surplus** = power exported to the grid + power charging the battery. To count only grid export, set `surplus_include_battery: false`.
+
+### All options
+| Option | Description | Default |
+|---|---|---|
+| `solar_power` | Solar power sensor | – |
+| `solar_max` | Peak power of your panels in kWp (solar ring) | 5 |
+| `solar_invert` | Invert the solar sensor sign | false |
+| `load_power` | House load sensor; if omitted, load is calculated | calculated |
+| `battery_power` | Battery power sensor (see sign conventions) | – |
+| `battery_invert` | Invert the battery sensor sign | false |
+| `battery_soc` | Battery state of charge (%) | – |
+| `grid_power` | Grid power sensor (**required**) | – |
+| `grid_invert` | Invert the grid sensor sign | false |
+| `energy_today` | Daily consumption (kWh) | – |
+| `cost_today` | Daily cost, shown under the consumption | – |
+| `solar_today` | Daily solar production (kWh) | – |
+| `import_today` | Daily energy imported from the grid (kWh) | – |
+| `export_today` | Daily energy exported to the grid (kWh) | – |
+| `energy_label`, `solar_label`, `import_label`, `export_label` | Footer labels | Consumo, Solar, Importado, Exportado |
+| `energy_decimals` | Decimal places of the daily totals | 1 |
+| `ignore_below` | Values up to this limit (kW) are still shown, but don't change colours or draw bands | 0.02 |
+| `battery_deadband` | Separate limit for the battery only | same as `ignore_below` |
+| `scale` | Band width in pixels per kW | 14 |
+| `max_band` | Maximum band width in pixels | 44 |
+| `soc_low` / `soc_mid` | Battery colour limits (red below `soc_low`, yellow below `soc_mid`, green above) | 20 / 50 |
+| `surplus_include_battery` | Count battery charging as surplus for the appliances | true |
+| `title` | Title at the top of the card | none |
+| `border` | Show the card border | false |

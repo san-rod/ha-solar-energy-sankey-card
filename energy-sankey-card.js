@@ -9,14 +9,14 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "2.1.0";
+const VERSION = "2.2.1";
 
 const COLORS = {
   solar: "#FACC15",
   battery: "#4ADE80",
   house: "#60A5FA",
   gridIn: "#A78BFA",
-  gridOut: "#2DD4BF",
+  gridOut: "#F87171",
   idle: "#555555",
   track: "#2a2a2a",
   text: "#f2f2f2",
@@ -74,6 +74,7 @@ class EnergySankeyCard extends HTMLElement {
     const apps = this._config.appliances ?? DEFAULT_APPLIANCES;
     this._apps = apps.slice(0, 6).map((a, i, arr) => ({
       type: a.type || "plug",
+      icon: a.icon || "",
       entity: a.entity || "",
       power: Number(a.power ?? 1),
       on_threshold: Number(a.on_threshold ?? 0.03),
@@ -164,11 +165,18 @@ class EnergySankeyCard extends HTMLElement {
       .map((a, i) => grad(`g_a${i}`, COLORS.house, "#BFDBFE", 254, 0, 355, 0))
       .join("");
     const appBands = this._apps.map((a, i) => band(`b_a${i}`, `g_a${i}`)).join("");
+    const appMdi = this._apps
+      .map((a, i) =>
+        a.icon
+          ? `<ha-icon id="a${i}_h" class="appicon" icon="${a.icon}" style="left:${((APP_X / 410) * 100).toFixed(2)}%;top:${((a.y / 380) * 100).toFixed(2)}%"></ha-icon>`
+          : ""
+      )
+      .join("");
     const appNodes = this._apps
       .map(
         (a, i) => `<g class="node" data-entity="${a.entity}">
       <circle id="a${i}_c" cx="${APP_X}" cy="${a.y}" r="17" fill="#161616" stroke-opacity=".7" stroke-width="1.5"/>
-      <g id="a${i}_i" fill="none" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${applianceIcon(a.type, APP_X, a.y)}</g>
+      <g id="a${i}_i" fill="none" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${a.icon ? "" : applianceIcon(a.type, APP_X, a.y)}</g>
     </g>`
       )
       .join("");
@@ -179,6 +187,8 @@ class EnergySankeyCard extends HTMLElement {
   .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .title { margin: 0; font-size: 18px; font-weight: 500; color: var(--primary-text-color, #e8e8e8); }
   svg { display: block; width: 100%; height: auto; }
+  .flowbox { position: relative; }
+  .appicon { position: absolute; transform: translate(-50%, -50%); --mdc-icon-size: 20px; width: 20px; height: 20px; display: flex; pointer-events: none; }
   .node { cursor: pointer; }
   .shine { animation: shine 1.4s linear infinite; }
   @keyframes shine { from { stroke-dashoffset: 26; } to { stroke-dashoffset: 0; } }
@@ -191,6 +201,7 @@ class EnergySankeyCard extends HTMLElement {
 </style>
 <ha-card>
   ${c.title ? `<div class="head"><h2 class="title">${c.title}</h2></div>` : ""}
+  <div class="flowbox">
   <svg viewBox="0 0 410 380" role="img" aria-label="Fluxo de energia">
     <defs>
       <radialGradient id="glow"><stop offset="0" stop-color="${COLORS.house}" stop-opacity=".28"/><stop offset="1" stop-color="${COLORS.house}" stop-opacity="0"/></radialGradient>
@@ -240,6 +251,8 @@ class EnergySankeyCard extends HTMLElement {
       <text id="grid_val" x="252" y="346" fill="${COLORS.text}" font-size="20" font-weight="500">–</text>
     </g>
   </svg>
+  ${appMdi}
+  </div>
   ${footer}
 </ha-card>`;
 
@@ -282,15 +295,22 @@ class EnergySankeyCard extends HTMLElement {
     const c = this._config;
     const $ = (id) => this.shadowRoot.getElementById(id);
 
-    const pv = Math.max(0, this._kw(c.solar_power, c.solar_invert) ?? 0);
-    const grid = this._kw(c.grid_power, c.grid_invert) ?? 0; // + importa, - exporta
+    // ignora pequenas flutuações (por defeito até 0,02 kW)
+    const ig = Number(c.ignore_below ?? 0.02);
+    const zap = (v) => (Math.abs(v) <= ig ? 0 : v);
+    // valores reais (mostrados) e valores filtrados (cores, faixas e estados)
+    const pvRaw = Math.max(0, this._kw(c.solar_power, c.solar_invert) ?? 0);
+    const gridRaw = this._kw(c.grid_power, c.grid_invert) ?? 0; // + importa, - exporta
+    const pv = zap(pvRaw);
+    const grid = zap(gridRaw);
     const loadSensor = this._kw(c.load_power, false);
     // bateria: do sensor, ou calculada pelo balanço (casa - solar - rede) quando só há sensor da casa
     const derived = !c.battery_power && loadSensor !== null;
     let bat = derived
       ? loadSensor - pv - grid
       : this._kw(c.battery_power, c.battery_invert) ?? 0; // + descarga, - carga
-    if (Math.abs(bat) < (c.battery_deadband ?? 0.05)) bat = 0;
+    const batRaw = bat;
+    if (Math.abs(bat) <= Number(c.battery_deadband ?? ig)) bat = 0;
     const hasBat = !!c.battery_power || derived;
     const soc = this._num(c.battery_soc);
 
@@ -327,7 +347,7 @@ class EnergySankeyCard extends HTMLElement {
     ring.setAttribute("stroke-dasharray", `${(SOLAR_RING * frac).toFixed(1)} ${SOLAR_RING.toFixed(1)}`);
     ring.setAttribute("stroke-opacity", solarOn ? "1" : "0");
     $("solar_icon").setAttribute("stroke", solarOn ? COLORS.solar : COLORS.idle);
-    $("solar_val").textContent = c.solar_power ? `${this._fmt(pv)} kW` : "–";
+    $("solar_val").textContent = c.solar_power ? `${this._fmt(pvRaw)} kW` : "–";
     $("solar_pct").textContent = c.solar_power ? `${Math.round(frac * 100)}% de ${String(c.solar_max).replace(".", ",")} kWp` : "";
 
     // casa
@@ -347,14 +367,14 @@ class EnergySankeyCard extends HTMLElement {
     pct.textContent = soc === null ? "–" : `${Math.round(soc)}%`;
     pct.setAttribute("fill", socColor);
     $("bat_lbl").textContent = !hasBat ? "Bateria" : charge > MIN_KW ? "A carregar" : discharge > MIN_KW ? "A descarregar" : "Em repouso";
-    $("bat_val").textContent = hasBat ? `${this._fmt(Math.abs(bat))} kW` : "";
+    $("bat_val").textContent = hasBat ? `${this._fmt(Math.abs(batRaw))} kW` : "";
 
     // rede
     const gridColor = gridIn > MIN_KW ? COLORS.gridIn : gridOut > MIN_KW ? COLORS.gridOut : COLORS.idle;
     $("grid_circle").setAttribute("stroke", gridColor);
     $("grid_icon").setAttribute("stroke", gridColor === COLORS.idle ? "#8a8a8a" : gridColor);
     $("grid_lbl").textContent = gridIn > MIN_KW ? "Rede · a importar" : gridOut > MIN_KW ? "Rede · a exportar" : "Rede · sem troca";
-    $("grid_val").textContent = `${this._fmt(Math.abs(grid))} kW`;
+    $("grid_val").textContent = `${this._fmt(Math.abs(gridRaw))} kW`;
 
     // eletrodomésticos
     const surplus = gridOut + (c.surplus_include_battery ? charge : 0);
@@ -365,12 +385,14 @@ class EnergySankeyCard extends HTMLElement {
         if (["on", "off"].includes(st.state)) kw = st.state === "on" ? a.power : 0;
         else kw = Math.max(0, this._kw(a.entity, false) ?? 0);
       }
-      const on = kw > a.on_threshold;
+      const on = kw > Math.max(a.on_threshold, ig);
       this._setBand(`b_a${i}`, `M254 196 C300 196 318 ${a.y} 355 ${a.y}`, on ? kw : 0);
       const color = on ? COLORS.house : surplus >= a.power ? COLORS.solar : "#3a3a3a";
       const iconColor = on ? "#e8e8e8" : surplus >= a.power ? COLORS.solar : "#6b6b6b";
       $(`a${i}_c`).setAttribute("stroke", color);
       $(`a${i}_i`).setAttribute("stroke", iconColor);
+      const h = $(`a${i}_h`);
+      if (h) h.style.color = iconColor;
     });
 
     // rodapé
