@@ -9,7 +9,7 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "1.0.0";
+const VERSION = "2.0.0";
 
 const COLORS = {
   solar: "#FACC15",
@@ -27,11 +27,39 @@ const RING = 2 * Math.PI * 34; // anel da bateria
 const SOLAR_RING = 2 * Math.PI * 30; // anel do solar
 const MIN_KW = 0.01;
 
+// eletrodomésticos por defeito (potência típica em kW)
+const DEFAULT_APPLIANCES = [
+  { type: "car", power: 2.3 },
+  { type: "washer", power: 0.5 },
+  { type: "dishwasher", power: 1.2 },
+  { type: "water_heater", power: 1.5 },
+  { type: "ac", power: 1.0 },
+];
+const APP_X = 372;
+
+function applianceIcon(type, x, y) {
+  switch (type) {
+    case "car":
+      return `<path d="M${x - 9} ${y + 3} L${x - 9} ${y - 1} L${x - 6} ${y - 6} L${x + 6} ${y - 6} L${x + 9} ${y - 1} L${x + 9} ${y + 3} Z M${x - 9} ${y - 1} L${x + 9} ${y - 1}"/><circle cx="${x - 5}" cy="${y + 4}" r="2"/><circle cx="${x + 5}" cy="${y + 4}" r="2"/>`;
+    case "washer":
+      return `<rect x="${x - 8}" y="${y - 9}" width="16" height="18" rx="2"/><path d="M${x - 8} ${y - 5} L${x + 8} ${y - 5}"/><circle cx="${x}" cy="${y + 2}" r="4.5"/>`;
+    case "dishwasher":
+      return `<rect x="${x - 8}" y="${y - 9}" width="16" height="18" rx="2"/><path d="M${x - 8} ${y - 5} L${x + 8} ${y - 5} M${x - 4} ${y} L${x + 4} ${y} M${x - 4} ${y + 4} L${x + 4} ${y + 4}"/>`;
+    case "water_heater":
+      return `<rect x="${x - 6}" y="${y - 9}" width="12" height="18" rx="5"/><path d="M${x} ${y - 4} L${x} ${y + 2}"/><circle cx="${x}" cy="${y + 4}" r="1.8"/>`;
+    case "ac":
+      return `<rect x="${x - 10}" y="${y - 7}" width="20" height="9" rx="2"/><path d="M${x - 6} ${y - 1} L${x + 6} ${y - 1} M${x - 6} ${y + 5} L${x - 7} ${y + 8} M${x} ${y + 5} L${x} ${y + 8} M${x + 6} ${y + 5} L${x + 7} ${y + 8}"/>`;
+    default: // tomada genérica
+      return `<path d="M${x - 4} ${y - 8} L${x - 4} ${y - 3} M${x + 4} ${y - 8} L${x + 4} ${y - 3} M${x - 7} ${y - 3} L${x + 7} ${y - 3} L${x + 7} ${y + 1} A7 7 0 0 1 ${x - 7} ${y + 1} Z M${x} ${y + 8} L${x} ${y + 10}"/>`;
+  }
+}
+
 class EnergySankeyCard extends HTMLElement {
   setConfig(config) {
     if (!config.grid_power) throw new Error("Falta 'grid_power' na configuração");
     this._config = {
-      title: "Energia",
+      title: "",
+      border: false,
       solar_max: 5,
       scale: 14,
       max_band: 44,
@@ -40,8 +68,17 @@ class EnergySankeyCard extends HTMLElement {
       solar_invert: false,
       soc_low: 20,
       soc_mid: 50,
+      surplus_include_battery: true,
       ...config,
     };
+    const apps = this._config.appliances ?? DEFAULT_APPLIANCES;
+    this._apps = apps.slice(0, 6).map((a, i, arr) => ({
+      type: a.type || "plug",
+      entity: a.entity || "",
+      power: Number(a.power ?? 1),
+      on_threshold: Number(a.on_threshold ?? 0.03),
+      y: 196 + (i - (arr.length - 1) / 2) * 48,
+    }));
     this._built = false;
     if (this.shadowRoot) this.shadowRoot.innerHTML = "";
   }
@@ -88,7 +125,7 @@ class EnergySankeyCard extends HTMLElement {
   _num(id) {
     const s = this._state(id);
     if (!s) return null;
-    const v = parseFloat(s.state);
+    const v = parseFloat(String(s.state).replace(",", "."));
     return isNaN(v) ? null : v;
   }
 
@@ -109,30 +146,52 @@ class EnergySankeyCard extends HTMLElement {
       `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">` +
       `<stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient>`;
 
-    const footer = [];
-    if (c.energy_today) footer.push(`<div class="stat" data-entity="${c.energy_today}"><span class="lbl">${c.energy_label || "Consumo hoje"}</span><span class="val" id="energy">–</span></div>`);
-    if (c.cost_today) footer.push(`<div class="stat" data-entity="${c.cost_today}"><span class="lbl">${c.cost_label || "Custo hoje"}</span><span class="val" id="cost">–</span></div>`);
+    const stat = (key, entity, label, color, extra = "") =>
+      entity
+        ? `<div class="stat" data-entity="${entity}"><span class="lbl"><span class="sdot" style="background:${color}"></span>${label}</span>` +
+          `<span class="val" id="${key}">–</span>${extra}</div>`
+        : "";
+    const stats = [
+      stat("energy", c.energy_today || c.cost_today, c.energy_label || "Consumo", COLORS.house, c.cost_today ? `<span class="cost" id="cost"></span>` : ""),
+      stat("solar_today", c.solar_today, c.solar_label || "Solar", COLORS.solar),
+      stat("import_today", c.import_today, c.import_label || "Importado", COLORS.gridIn),
+      stat("export_today", c.export_today, c.export_label || "Exportado", COLORS.gridOut),
+    ].filter(Boolean);
+    const footer = stats.length
+      ? `<div class="foot" style="grid-template-columns: repeat(${stats.length}, minmax(0, 1fr))">${stats.join("")}</div>`
+      : "";
+    const appGrads = this._apps
+      .map((a, i) => grad(`g_a${i}`, COLORS.house, "#BFDBFE", 254, 0, 355, 0))
+      .join("");
+    const appBands = this._apps.map((a, i) => band(`b_a${i}`, `g_a${i}`)).join("");
+    const appNodes = this._apps
+      .map(
+        (a, i) => `<g class="node" data-entity="${a.entity}">
+      <circle id="a${i}_c" cx="${APP_X}" cy="${a.y}" r="17" fill="#161616" stroke-opacity=".7" stroke-width="1.5"/>
+      <g id="a${i}_i" fill="none" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${applianceIcon(a.type, APP_X, a.y)}</g>
+    </g>`
+      )
+      .join("");
 
     this.shadowRoot.innerHTML = `
 <style>
-  ha-card { padding: 20px 20px 16px; box-sizing: border-box; font-family: Roboto, var(--paper-font-body1_-_font-family), sans-serif; }
+  ha-card { ${c.border ? "" : "border: none; box-shadow: none; --ha-card-border-width: 0;"} padding: 16px 20px; box-sizing: border-box; font-family: Roboto, var(--paper-font-body1_-_font-family), sans-serif; }
   .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .title { margin: 0; font-size: 18px; font-weight: 500; color: var(--primary-text-color, #e8e8e8); }
-  .live { font-size: 12px; color: ${COLORS.muted}; display: flex; align-items: center; gap: 6px; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: ${COLORS.battery}; animation: pulse 2s ease-in-out infinite; }
   svg { display: block; width: 100%; height: auto; }
   .node { cursor: pointer; }
   .shine { animation: shine 1.4s linear infinite; }
   @keyframes shine { from { stroke-dashoffset: 26; } to { stroke-dashoffset: 0; } }
-  @keyframes pulse { 50% { opacity: .35; } }
-  .foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border-top: 1px solid ${COLORS.track}; padding-top: 14px; margin-top: 4px; }
-  .stat { display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
-  .lbl { font-size: 12px; color: ${COLORS.muted}; }
-  .val { font-size: 17px; color: ${COLORS.text}; }
+  .foot { display: grid; gap: 10px; border-top: 1px solid ${COLORS.track}; padding-top: 14px; margin-top: 4px; }
+  .stat { display: flex; flex-direction: column; gap: 3px; cursor: pointer; min-width: 0; }
+  .lbl { font-size: 12px; color: ${COLORS.muted}; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .sdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .val { font-size: 15px; color: ${COLORS.text}; white-space: nowrap; }
+  .cost { font-size: 12px; color: ${COLORS.muted}; }
 </style>
 <ha-card>
-  <div class="head"><h2 class="title">${c.title}</h2><span class="live"><span class="dot"></span>Tempo real</span></div>
-  <svg viewBox="0 0 420 390" role="img" aria-label="Fluxo de energia">
+  ${c.title ? `<div class="head"><h2 class="title">${c.title}</h2></div>` : ""}
+  <svg viewBox="0 0 410 380" role="img" aria-label="Fluxo de energia">
     <defs>
       <radialGradient id="glow"><stop offset="0" stop-color="${COLORS.house}" stop-opacity=".28"/><stop offset="1" stop-color="${COLORS.house}" stop-opacity="0"/></radialGradient>
       ${grad("g_sh", COLORS.solar, COLORS.house, 0, 92, 0, 154)}
@@ -141,26 +200,28 @@ class EnergySankeyCard extends HTMLElement {
       ${grad("g_hb", COLORS.house, COLORS.battery, 168, 0, 104, 0)}
       ${grad("g_gh", COLORS.gridIn, COLORS.house, 0, 300, 0, 238)}
       ${grad("g_hg", COLORS.house, COLORS.gridOut, 0, 238, 0, 300)}
+      ${appGrads}
     </defs>
-    <path d="M210 92 L210 152 M104 196 L166 196 M210 240 L210 300" stroke="#262626" stroke-width="2" fill="none"/>
+    ${appBands}
     ${band("b_sh", "g_sh")}${band("b_sb", "g_sb")}${band("b_bh", "g_bh")}${band("b_hb", "g_hb")}${band("b_gh", "g_gh")}${band("b_hg", "g_hg")}
 
     <g class="node" data-entity="${c.solar_power || ""}">
       <circle cx="210" cy="62" r="30" fill="#161616" stroke="${COLORS.track}" stroke-width="4"/>
       <circle id="solar_ring" cx="210" cy="62" r="30" fill="none" stroke="${COLORS.solar}" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 ${SOLAR_RING}" transform="rotate(-90 210 62)"/>
       <g id="solar_icon" fill="none" stroke="${COLORS.solar}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M197 70 L201 58 L223 58 L219 70 Z M199 64 L221 64 M208 58 L206 70 M215 58 L213 70"/><path d="M204 51 A6 6 0 0 1 216 51 M210 41 L210 43 M201 45 L202.5 46.5 M219 45 L217.5 46.5"/></g>
-      <text x="252" y="56" fill="${COLORS.muted}" font-size="13">Solar</text>
-      <text id="solar_val" x="252" y="78" fill="${COLORS.text}" font-size="20" font-weight="500">–</text>
-      <text id="solar_pct" x="252" y="97" fill="${COLORS.muted}" font-size="12"></text>
+      <text x="252" y="50" fill="${COLORS.muted}" font-size="13">Solar</text>
+      <text id="solar_val" x="252" y="72" fill="${COLORS.text}" font-size="20" font-weight="500">–</text>
+      <text id="solar_pct" x="252" y="90" fill="${COLORS.muted}" font-size="12"></text>
     </g>
 
     <g class="node" data-entity="${c.load_power || ""}">
-      <circle cx="210" cy="196" r="64" fill="url(#glow)"/>
-      <circle cx="210" cy="196" r="44" fill="#141414" stroke="${COLORS.house}" stroke-width="2"/>
-      <g fill="none" stroke="${COLORS.house}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M192 198 L210 182 L228 198 M196 194 L196 214 L224 214 L224 194"/><path d="M212 189 L205 202 L213 202 L208 211" stroke-width="1.8"/></g>
-      <text x="268" y="190" fill="${COLORS.muted}" font-size="13">Casa</text>
-      <text id="load_val" x="268" y="213" fill="${COLORS.text}" font-size="22" font-weight="500">–</text>
+      <circle cx="210" cy="196" r="66" fill="url(#glow)"/>
+      <circle cx="210" cy="196" r="46" fill="#141414" stroke="${COLORS.house}" stroke-width="2"/>
+      <g fill="none" stroke="${COLORS.house}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M197 184 L210 172 L223 184 M200 181 L200 195 L220 195 L220 181"/><path d="M211.5 176 L206.5 186 L212.5 186 L209 192" stroke-width="1.5"/></g>
+      <text id="load_val" x="210" y="217" fill="${COLORS.text}" font-size="17" font-weight="500" text-anchor="middle">–</text>
+      <text x="210" y="231" fill="${COLORS.muted}" font-size="10" text-anchor="middle">Casa</text>
     </g>
+    ${appNodes}
 
     <g class="node" data-entity="${c.battery_soc || c.battery_power || ""}">
       <circle cx="70" cy="196" r="34" fill="#161616" stroke="${COLORS.track}" stroke-width="4"/>
@@ -179,7 +240,7 @@ class EnergySankeyCard extends HTMLElement {
       <text id="grid_val" x="252" y="346" fill="${COLORS.text}" font-size="20" font-weight="500">–</text>
     </g>
   </svg>
-  ${footer.length ? `<div class="foot">${footer.join("")}</div>` : ""}
+  ${footer}
 </ha-card>`;
 
     this.shadowRoot.querySelectorAll("[data-entity]").forEach((el) => {
@@ -288,11 +349,37 @@ class EnergySankeyCard extends HTMLElement {
     $("grid_lbl").textContent = gridIn > MIN_KW ? "Rede · a importar" : gridOut > MIN_KW ? "Rede · a exportar" : "Rede · sem troca";
     $("grid_val").textContent = `${this._fmt(Math.abs(grid))} kW`;
 
+    // eletrodomésticos
+    const surplus = gridOut + (c.surplus_include_battery ? charge : 0);
+    this._apps.forEach((a, i) => {
+      let kw = 0;
+      const st = this._state(a.entity);
+      if (st) {
+        if (["on", "off"].includes(st.state)) kw = st.state === "on" ? a.power : 0;
+        else kw = Math.max(0, this._kw(a.entity, false) ?? 0);
+      }
+      const on = kw > a.on_threshold;
+      this._setBand(`b_a${i}`, `M254 196 C300 196 318 ${a.y} 355 ${a.y}`, on ? kw : 0);
+      const color = on ? COLORS.house : surplus >= a.power ? COLORS.solar : "#3a3a3a";
+      const iconColor = on ? "#e8e8e8" : surplus >= a.power ? COLORS.solar : "#6b6b6b";
+      $(`a${i}_c`).setAttribute("stroke", color);
+      $(`a${i}_i`).setAttribute("stroke", iconColor);
+    });
+
     // rodapé
+    const daily = (key, id) => {
+      if (!id || !$(key)) return;
+      const s = this._state(id);
+      const v = this._num(id);
+      $(key).textContent = v === null ? "–" : `${this._fmt(v, c.energy_decimals ?? 1)} ${s.attributes.unit_of_measurement || "kWh"}`;
+    };
+    daily("solar_today", c.solar_today);
+    daily("import_today", c.import_today);
+    daily("export_today", c.export_today);
     if (c.energy_today && $("energy")) {
       const s = this._state(c.energy_today);
       const v = this._num(c.energy_today);
-      $("energy").textContent = v === null ? "–" : `${this._fmt(v)} ${s.attributes.unit_of_measurement || "kWh"}`;
+      $("energy").textContent = v === null ? "–" : `${this._fmt(v, c.energy_decimals ?? 1)} ${s.attributes.unit_of_measurement || "kWh"}`;
     }
     if (c.cost_today && $("cost")) {
       const s = this._state(c.cost_today);
