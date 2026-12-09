@@ -9,7 +9,7 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "2.5.0";
+const VERSION = "2.6.0";
 
 const COLORS = {
   solar: "#FACC15",
@@ -141,21 +141,32 @@ class EnergySankeyCard extends HTMLElement {
   _batteryTime(discharging) {
     const c = this._config;
     if (!c.battery_time) return "";
-    if (!discharging && !c.battery_time_always) return "";
+    // por defeito mostra sempre que o helper tem valor; battery_time_only_discharging: true limita à descarga
+    if (c.battery_time_only_discharging && !discharging) return "";
     const s = this._state(c.battery_time);
-    if (!s || ["unknown", "unavailable", ""].includes(s.state)) return "";
+    if (!s) return "sensor?"; // entity id errado ou inexistente
+    if (["unknown", "unavailable", "none", ""].includes(String(s.state).toLowerCase())) return "–";
+    // helper do tipo data/hora (ex.: hora a que a bateria chega aos 15%)
+    if (s.attributes.device_class === "timestamp" || /^\d{4}-\d{2}-\d{2}T/.test(s.state)) {
+      const t = Date.parse(s.state);
+      if (!isNaN(t)) return this._fmtMin((t - Date.now()) / 60000);
+    }
     // por defeito só o tempo (mesmo tamanho da percentagem); battery_time_suffix: true junta "até X%"
     const suffix = c.battery_time_suffix && c.battery_reserve !== undefined ? ` até ${c.battery_reserve}%` : "";
     const v = parseFloat(String(s.state).replace(",", "."));
     if (isNaN(v) || /[^0-9.,\s-]/.test(String(s.state))) return `${s.state}${suffix}`;
     const unit = (s.attributes.unit_of_measurement || "h").toLowerCase();
-    let min = unit.startsWith("min") ? v : unit === "s" ? v / 60 : unit === "d" ? v * 1440 : v * 60;
+    const min = unit.startsWith("min") ? v : unit === "s" ? v / 60 : unit === "d" ? v * 1440 : v * 60;
+    const txt = this._fmtMin(min);
+    return txt ? `${txt}${suffix}` : "";
+  }
+
+  _fmtMin(min) {
     if (!(min > 0)) return "";
     min = Math.round(min);
     const h = Math.floor(min / 60);
     const m = min % 60;
-    const txt = h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : h > 0 ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
-    return `${txt}${suffix}`;
+    return h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : h > 0 ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
   }
 
   /* ---------- construção (uma vez) ---------- */
@@ -324,7 +335,10 @@ class EnergySankeyCard extends HTMLElement {
     const zap = (v) => (Math.abs(v) <= ig ? 0 : v);
     // valores reais (mostrados) e valores filtrados (cores, faixas e estados)
     const pvRaw = Math.max(0, this._kw(c.solar_power, c.solar_invert) ?? 0);
-    const gridRaw = this._kw(c.grid_power, c.grid_invert) ?? 0; // + importa, - exporta
+    // sentido dos sensores: grid_positive "import" (positivo = comprar à rede) ou "export" (positivo = vender à rede)
+    const gridInvert = c.grid_positive ? String(c.grid_positive).toLowerCase() === "export" : !!c.grid_invert;
+    const batInvert = c.battery_positive ? String(c.battery_positive).toLowerCase() === "charge" : !!c.battery_invert;
+    const gridRaw = this._kw(c.grid_power, gridInvert) ?? 0; // + importa, - exporta
     const pv = zap(pvRaw);
     const grid = zap(gridRaw);
     const loadSensor = this._kw(c.load_power, false);
@@ -332,7 +346,7 @@ class EnergySankeyCard extends HTMLElement {
     const derived = !c.battery_power && loadSensor !== null;
     let bat = derived
       ? loadSensor - pv - grid
-      : this._kw(c.battery_power, c.battery_invert) ?? 0; // + descarga, - carga
+      : this._kw(c.battery_power, batInvert) ?? 0; // + descarga, - carga
     const batRaw = bat;
     if (Math.abs(bat) <= Number(c.battery_deadband ?? ig)) bat = 0;
     const hasBat = !!c.battery_power || derived;
@@ -406,7 +420,8 @@ class EnergySankeyCard extends HTMLElement {
     $("grid_val").textContent = `${this._fmt(Math.abs(gridRaw))} kW`;
 
     // eletrodomésticos
-    const surplus = gridOut + (c.surplus_include_battery ? charge : 0);
+    // excedente solar: só conta energia que vem do solar (à noite é sempre 0)
+    const surplus = Math.min(pv, gridOut + (c.surplus_include_battery ? solarToBat : 0));
     this._apps.forEach((a, i) => {
       let kw = 0;
       const st = this._state(a.entity);

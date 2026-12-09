@@ -49,7 +49,7 @@ battery_soc: sensor.inverter_battery_soc
 battery_time: sensor.battery_time_left
 battery_reserve: 15
 grid_power: sensor.grid_meter_power
-grid_invert: true
+grid_positive: import
 energy_today: sensor.load_energy_today
 cost_today: sensor.energy_cost_today
 solar_today: sensor.solar_energy_today
@@ -76,10 +76,19 @@ appliances:
 
 Power sensors can be in W or kW; the card converts them using each sensor's unit.
 
-### Sign conventions
-The card works internally with:
-- `grid_power`: positive = importing, negative = exporting. If your meter reports the opposite (negative = consumption from the grid), set `grid_invert: true`.
-- `battery_power`: positive = discharging, negative = charging. If yours is the opposite, set `battery_invert: true`.
+### Sign conventions (direction of the sensors)
+Tell the card what a **positive** value means on your sensors:
+
+| Option | Value | Meaning |
+|---|---|---|
+| `grid_positive` | `import` | the grid sensor is **positive when you buy** energy from the grid (and negative when you export) |
+| | `export` | the grid sensor is **positive when you sell** energy to the grid (and negative when you import) |
+| `battery_positive` | `discharge` | the battery sensor is **positive when the battery is discharging** |
+| | `charge` | the battery sensor is **positive when the battery is charging** |
+
+How to check: at night, with the house using energy and no solar, look at your grid sensor in Developer tools > States. If it is positive, use `grid_positive: import`. If it is negative, use `grid_positive: export`.
+
+The older options `grid_invert` / `battery_invert` still work (`grid_invert: true` = `grid_positive: export`, `battery_invert: true` = `battery_positive: charge`). If both are set, `grid_positive` / `battery_positive` win.
 
 ### Battery power from the energy balance
 If you don't have a reliable battery power sensor, leave out `battery_power` and set `load_power`. The card then calculates battery power as **load − solar − grid**.
@@ -95,7 +104,7 @@ If you don't have a reliable battery power sensor, leave out `battery_power` and
 
 Up to 6 appliances. Without `appliances`, the five default ones above are shown.
 
-**Surplus** = power exported to the grid + power charging the battery. To count only grid export, set `surplus_include_battery: false`.
+**Surplus** is solar surplus only: solar power going to the grid + solar power charging the battery (never more than the current solar production, so at night it is always 0). To count only grid export, set `surplus_include_battery: false`.
 
 ### All options
 | Option | Description | Default |
@@ -105,13 +114,16 @@ Up to 6 appliances. Without `appliances`, the five default ones above are shown.
 | `solar_invert` | Invert the solar sensor sign | false |
 | `load_power` | House load sensor; if omitted, load is calculated | calculated |
 | `battery_power` | Battery power sensor (see sign conventions) | – |
-| `battery_invert` | Invert the battery sensor sign | false |
+| `battery_positive` | `discharge` or `charge`: what a positive battery value means | `discharge` |
+| `battery_invert` | Older option: `true` = `battery_positive: charge` | false |
 | `battery_soc` | Battery state of charge (%) | – |
-| `battery_time` | Helper/sensor with the time left until the battery reaches its reserve. Numeric in h (default), min, s or d, or a ready-made text. Shown under the battery while discharging | – |
-| `battery_reserve` | Reserve % shown after the time (e.g. `15` → "≈ 3 h 20 min até 15%") | none |
-| `battery_time_always` | Also show the time when the battery is not discharging | false |
+| `battery_time` | Helper/sensor with the time left until the battery reaches its reserve. Numeric in h (default), min, s or d, a timestamp (time when the reserve is reached), or a ready-made text. Shown right under the battery percentage, at the same size. Shows `sensor?` if the entity doesn't exist and `–` if it is unknown | – |
+| `battery_reserve` | Battery reserve level in % (used with `battery_time_suffix`) | none |
+| `battery_time_suffix` | Add "até X%" after the time (e.g. "3 h 20 min até 15%") | false |
+| `battery_time_only_discharging` | Show the time only while the battery is discharging | false |
 | `grid_power` | Grid power sensor (**required**) | – |
-| `grid_invert` | Invert the grid sensor sign | false |
+| `grid_positive` | `import` or `export`: what a positive grid value means (see sign conventions) | `import` |
+| `grid_invert` | Older option: `true` = `grid_positive: export` | false |
 | `energy_today` | Daily consumption (kWh) | – |
 | `cost_today` | Daily cost, shown under the consumption | – |
 | `solar_today` | Daily solar production (kWh) | – |
@@ -127,3 +139,4 @@ Up to 6 appliances. Without `appliances`, the five default ones above are shown.
 | `surplus_include_battery` | Count battery charging as surplus for the appliances | true |
 | `title` | Title at the top of the card | none |
 | `border` | Show the card border | false |
+| `padding` | Inner spacing of the card (CSS) | `10px 12px` |
