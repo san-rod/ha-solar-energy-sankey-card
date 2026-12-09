@@ -4,7 +4,7 @@ A custom Home Assistant Lovelace card that shows your home's energy flow in real
 
 - **Solar** on top, with a ring showing current production as a share of your panels' peak power (kWp).
 - **House** in the centre, with the current load inside.
-- **Battery** on the left, with a state-of-charge ring coloured red / yellow / green.
+- **Battery** on the left, with a state-of-charge ring coloured red / yellow / green, and the time left until the reserve level while discharging.
 - **Grid** at the bottom: purple when importing, red when exporting.
 - **Appliances** on the right (EV charger, washing machine, dishwasher, water heater, AC, …):
   - blue with a sankey band while running,
@@ -46,6 +46,8 @@ solar_power: sensor.inverter_pv_power
 solar_max: 5
 load_power: sensor.inverter_load_power
 battery_soc: sensor.inverter_battery_soc
+battery_time: sensor.battery_time_left
+battery_reserve: 15
 grid_power: sensor.grid_meter_power
 grid_invert: true
 energy_today: sensor.load_energy_today
@@ -105,6 +107,9 @@ Up to 6 appliances. Without `appliances`, the five default ones above are shown.
 | `battery_power` | Battery power sensor (see sign conventions) | – |
 | `battery_invert` | Invert the battery sensor sign | false |
 | `battery_soc` | Battery state of charge (%) | – |
+| `battery_time` | Helper/sensor with the time left until the battery reaches its reserve. Numeric in h (default), min, s or d, or a ready-made text. Shown under the battery while discharging | – |
+| `battery_reserve` | Reserve % shown after the time (e.g. `15` → "≈ 3 h 20 min até 15%") | none |
+| `battery_time_always` | Also show the time when the battery is not discharging | false |
 | `grid_power` | Grid power sensor (**required**) | – |
 | `grid_invert` | Invert the grid sensor sign | false |
 | `energy_today` | Daily consumption (kWh) | – |
