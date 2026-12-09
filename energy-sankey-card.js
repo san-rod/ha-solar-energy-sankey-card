@@ -9,7 +9,7 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "2.3.0";
+const VERSION = "2.4.0";
 
 const COLORS = {
   solar: "#FACC15",
@@ -36,6 +36,8 @@ const DEFAULT_APPLIANCES = [
   { type: "ac", power: 1.0 },
 ];
 const APP_X = 372;
+// área útil do desenho (sem margens vazias)
+const VB = { x: 28, y: 28, w: 366, h: 336 };
 
 function applianceIcon(type, x, y) {
   switch (type) {
@@ -78,7 +80,7 @@ class EnergySankeyCard extends HTMLElement {
       entity: a.entity || "",
       power: Number(a.power ?? 1),
       on_threshold: Number(a.on_threshold ?? 0.03),
-      y: 196 + (i - (arr.length - 1) / 2) * 48,
+      y: 196 + (i - (arr.length - 1) / 2) * (arr.length > 5 ? 44 : 48),
     }));
     this._built = false;
     if (this.shadowRoot) this.shadowRoot.innerHTML = "";
@@ -188,7 +190,7 @@ class EnergySankeyCard extends HTMLElement {
     const appMdi = this._apps
       .map((a, i) =>
         a.icon
-          ? `<ha-icon id="a${i}_h" class="appicon" icon="${a.icon}" style="left:${((APP_X / 410) * 100).toFixed(2)}%;top:${((a.y / 380) * 100).toFixed(2)}%"></ha-icon>`
+          ? `<ha-icon id="a${i}_h" class="appicon" icon="${a.icon}" style="left:${(((APP_X - VB.x) / VB.w) * 100).toFixed(2)}%;top:${(((a.y - VB.y) / VB.h) * 100).toFixed(2)}%"></ha-icon>`
           : ""
       )
       .join("");
@@ -203,10 +205,10 @@ class EnergySankeyCard extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
 <style>
-  ha-card { ${c.border ? "" : "border: none; box-shadow: none; --ha-card-border-width: 0;"} padding: 16px 20px; box-sizing: border-box; font-family: Roboto, var(--paper-font-body1_-_font-family), sans-serif; }
+  ha-card { ${c.border ? "" : "border: none; box-shadow: none; --ha-card-border-width: 0;"} padding: ${c.padding ?? "10px 12px"}; box-sizing: border-box; font-family: Roboto, var(--paper-font-body1_-_font-family), sans-serif; }
   .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .title { margin: 0; font-size: 18px; font-weight: 500; color: var(--primary-text-color, #e8e8e8); }
-  svg { display: block; width: 100%; height: auto; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
   .flowbox { position: relative; }
   .appicon { position: absolute; transform: translate(-50%, -50%); --mdc-icon-size: 20px; width: 20px; height: 20px; display: flex; pointer-events: none; }
   .node { cursor: pointer; }
@@ -222,7 +224,7 @@ class EnergySankeyCard extends HTMLElement {
 <ha-card>
   ${c.title ? `<div class="head"><h2 class="title">${c.title}</h2></div>` : ""}
   <div class="flowbox">
-  <svg viewBox="0 0 410 380" role="img" aria-label="Fluxo de energia">
+  <svg viewBox="${VB.x} ${VB.y} ${VB.w} ${VB.h}" role="img" aria-label="Fluxo de energia">
     <defs>
       <radialGradient id="glow"><stop offset="0" stop-color="${COLORS.house}" stop-opacity=".28"/><stop offset="1" stop-color="${COLORS.house}" stop-opacity="0"/></radialGradient>
       ${grad("g_sh", COLORS.solar, COLORS.house, 0, 92, 0, 154)}
