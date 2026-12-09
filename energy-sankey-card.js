@@ -9,7 +9,7 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "2.4.0";
+const VERSION = "2.5.0";
 
 const COLORS = {
   solar: "#FACC15",
@@ -144,7 +144,8 @@ class EnergySankeyCard extends HTMLElement {
     if (!discharging && !c.battery_time_always) return "";
     const s = this._state(c.battery_time);
     if (!s || ["unknown", "unavailable", ""].includes(s.state)) return "";
-    const suffix = c.battery_reserve !== undefined ? ` até ${c.battery_reserve}%` : "";
+    // por defeito só o tempo (mesmo tamanho da percentagem); battery_time_suffix: true junta "até X%"
+    const suffix = c.battery_time_suffix && c.battery_reserve !== undefined ? ` até ${c.battery_reserve}%` : "";
     const v = parseFloat(String(s.state).replace(",", "."));
     if (isNaN(v) || /[^0-9.,\s-]/.test(String(s.state))) return `${s.state}${suffix}`;
     const unit = (s.attributes.unit_of_measurement || "h").toLowerCase();
@@ -154,7 +155,7 @@ class EnergySankeyCard extends HTMLElement {
     const h = Math.floor(min / 60);
     const m = min % 60;
     const txt = h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : h > 0 ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
-    return `≈ ${txt}${suffix}`;
+    return `${txt}${suffix}`;
   }
 
   /* ---------- construção (uma vez) ---------- */
@@ -264,7 +265,7 @@ class EnergySankeyCard extends HTMLElement {
       <text id="bat_pct" x="70" y="256" font-size="20" font-weight="500" text-anchor="middle">–</text>
       <text id="bat_lbl" x="70" y="276" fill="${COLORS.muted}" font-size="13" text-anchor="middle"></text>
       <text id="bat_val" x="70" y="294" fill="${COLORS.text}" font-size="14" font-weight="500" text-anchor="middle"></text>
-      <text id="bat_time" x="70" y="312" fill="${COLORS.muted}" font-size="12" text-anchor="middle"></text>
+      <text id="bat_time" x="70" y="280" fill="${COLORS.text}" font-size="20" font-weight="500" text-anchor="middle"></text>
     </g>
 
     <g class="node" data-entity="${c.grid_power}">
@@ -390,7 +391,11 @@ class EnergySankeyCard extends HTMLElement {
     pct.textContent = soc === null ? "–" : `${Math.round(soc)}%`;
     pct.setAttribute("fill", socColor);
     $("bat_lbl").textContent = !hasBat ? "Bateria" : charge > MIN_KW ? "A carregar" : discharge > MIN_KW ? "A descarregar" : "Em repouso";
-    $("bat_time").textContent = this._batteryTime(discharge > MIN_KW);
+    const bt = this._batteryTime(discharge > MIN_KW);
+    $("bat_time").textContent = bt;
+    // com o tempo visível, o estado e a potência descem uma linha
+    $("bat_lbl").setAttribute("y", bt ? "300" : "276");
+    $("bat_val").setAttribute("y", bt ? "318" : "294");
     $("bat_val").textContent = hasBat ? `${this._fmt(Math.abs(batRaw))} kW` : "";
 
     // rede
