@@ -9,7 +9,7 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "2.9.1";
+const VERSION = "2.10.1";
 
 const COLORS = {
   solar: "#FACC15",
@@ -187,6 +187,92 @@ class EnergySankeyCard extends HTMLElement {
     return v.toFixed(dec).replace(".", ",");
   }
 
+  // tempo calculado pelo cartão (sem helpers): a carregar = até battery_max_soc; a descarregar = até battery_reserve.
+  // usa a potência média dos últimos battery_avg_minutes (histórico do HA) para não saltar a cada leitura
+  _calcBatteryTime(soc, batNow) {
+    const c = this._config;
+    const cap = Number(c.battery_capacity);
+    if (!(cap > 0) || soc === null) return "";
+    const avg = this._batAvg();
+    if (batNow < -MIN_KW) {
+      const maxSoc = Number(c.battery_max_soc ?? 100);
+      if (soc >= maxSoc) return "";
+      const p = avg !== null && avg < -0.05 ? -avg : -batNow;
+      return this._fmtHM((((maxSoc - soc) / 100) * cap * 60) / (p * Number(c.battery_charge_efficiency ?? 0.95)));
+    }
+    if (batNow > MIN_KW) {
+      const res = Number(c.battery_reserve ?? 0);
+      if (soc <= res) return "";
+      const p = avg !== null && avg > 0.05 ? avg : batNow;
+      return this._fmtHM((((soc - res) / 100) * cap * Number(c.battery_discharge_efficiency ?? 0.9) * 60) / p);
+    }
+    return "";
+  }
+
+  // potência média da bateria (kW, + descarga / - carga), atualizada a cada 5 min a partir do histórico
+  _batAvg() {
+    const mins = Number(this._config.battery_avg_minutes ?? 30);
+    if (!(mins > 0) || !this._hass?.callWS) return null;
+    if ((!this._ba || Date.now() - this._ba.t > 5 * 60000) && !this._baBusy) this._fetchBatAvg(mins);
+    return this._ba ? this._ba.v : null;
+  }
+
+  async _fetchBatAvg(mins) {
+    this._baBusy = true;
+    const c = this._config;
+    const two = !!(c.battery_charge_power || c.battery_discharge_power);
+    const ids = (two ? [c.battery_charge_power, c.battery_discharge_power] : [c.battery_power]).filter(
+      (id) => id && this._state(id)
+    );
+    let v = null;
+    try {
+      if (ids.length) {
+        const end = Date.now();
+        const start = end - mins * 60000;
+        const res = await this._hass.callWS({
+          type: "history/history_during_period",
+          start_time: new Date(start).toISOString(),
+          end_time: new Date(end).toISOString(),
+          entity_ids: ids,
+          minimal_response: true,
+          no_attributes: true,
+          significant_changes_only: false,
+        });
+        // média ponderada pelo tempo (cada valor vale até à leitura seguinte), em kW
+        const avg = (id) => {
+          const arr = (res && res[id]) || [];
+          const unit = (this._state(id)?.attributes.unit_of_measurement || "").toLowerCase();
+          const k = unit === "w" ? 0.001 : unit === "mw" ? 1000 : 1;
+          let sum = 0;
+          let tot = 0;
+          for (let i = 0; i < arr.length; i++) {
+            const t0 = Math.max(start, (arr[i].lu ?? arr[i].lc ?? start / 1000) * 1000);
+            const t1 = i + 1 < arr.length ? (arr[i + 1].lu ?? arr[i + 1].lc) * 1000 : end;
+            const x = parseFloat(arr[i].s);
+            if (isNaN(x) || !(t1 > t0)) continue;
+            sum += x * (t1 - t0);
+            tot += t1 - t0;
+          }
+          return tot > 0 ? (sum / tot) * k : null;
+        };
+        if (two) {
+          const d = c.battery_discharge_power ? avg(c.battery_discharge_power) : 0;
+          const ch = c.battery_charge_power ? avg(c.battery_charge_power) : 0;
+          if (d !== null || ch !== null) v = Math.max(0, d ?? 0) - Math.max(0, ch ?? 0);
+        } else {
+          const a = avg(c.battery_power);
+          const inv = c.battery_positive ? String(c.battery_positive).toLowerCase() === "charge" : !!c.battery_invert;
+          if (a !== null) v = inv ? -a : a;
+        }
+      }
+    } catch (e) {
+      v = null;
+    }
+    this._ba = { t: Date.now(), v };
+    this._baBusy = false;
+    this._update();
+  }
+
   // tempo até esgotar a bateria (helper em h, min ou s; ou texto já formatado)
   _batteryTime(discharging) {
     const c = this._config;
@@ -199,7 +285,7 @@ class EnergySankeyCard extends HTMLElement {
     // helper do tipo data/hora (ex.: hora a que a bateria chega aos 15%)
     if (s.attributes.device_class === "timestamp" || /^\d{4}-\d{2}-\d{2}T/.test(s.state)) {
       const t = Date.parse(s.state);
-      if (!isNaN(t)) return this._fmtMin((t - Date.now()) / 60000);
+      if (!isNaN(t)) return this._fmtHM((t - Date.now()) / 60000);
     }
     // por defeito só o tempo (mesmo tamanho da percentagem); battery_time_suffix: true junta "até X%"
     const suffix = c.battery_time_suffix && c.battery_reserve !== undefined ? ` até ${c.battery_reserve}%` : "";
@@ -207,7 +293,7 @@ class EnergySankeyCard extends HTMLElement {
     if (isNaN(v) || /[^0-9.,\s-]/.test(String(s.state))) return `${s.state}${suffix}`;
     const unit = (s.attributes.unit_of_measurement || "h").toLowerCase();
     const min = unit.startsWith("min") ? v : unit === "s" ? v / 60 : unit === "d" ? v * 1440 : v * 60;
-    const txt = this._fmtMin(min);
+    const txt = this._fmtHM(min);
     return txt ? `${txt}${suffix}` : "";
   }
 
@@ -599,14 +685,24 @@ class EnergySankeyCard extends HTMLElement {
     const pv = zap(pvRaw);
     const grid = zap(gridRaw);
     const loadSensor = this._kw(c.load_power, false);
-    // bateria: do sensor, ou calculada pelo balanço (casa - solar - rede) quando só há sensor da casa
-    const derived = !c.battery_power && loadSensor !== null;
-    let bat = derived
-      ? loadSensor - pv - grid
-      : this._kw(c.battery_power, batInvert) ?? 0; // + descarga, - carga
+    // bateria: dois sensores (carga e descarga, ambos positivos), um sensor com sinal,
+    // ou calculada pelo balanço (casa - solar - rede) quando só há sensor da casa
+    const two = !!(c.battery_charge_power || c.battery_discharge_power);
+    const derived = !two && !c.battery_power && loadSensor !== null;
+    let bat;
+    if (two) {
+      const dis = Math.max(0, this._kw(c.battery_discharge_power, false) ?? 0);
+      const chg = Math.max(0, this._kw(c.battery_charge_power, false) ?? 0);
+      bat = dis - chg;
+    } else if (derived) bat = loadSensor - pv - grid;
+    else bat = this._kw(c.battery_power, batInvert) ?? 0; // + descarga, - carga
+    // sensor configurado mas inexistente: avisa em vez de mostrar "Em repouso"
+    const batMissing = [two ? c.battery_charge_power : c.battery_power, two ? c.battery_discharge_power : null].some(
+      (id) => id && !this._state(id)
+    );
     const batRaw = bat;
     if (Math.abs(bat) <= Number(c.battery_deadband ?? ig)) bat = 0;
-    const hasBat = !!c.battery_power || derived;
+    const hasBat = two || !!c.battery_power || derived;
     const soc = this._num(c.battery_soc);
 
     const discharge = Math.max(0, bat);
@@ -672,8 +768,17 @@ class EnergySankeyCard extends HTMLElement {
     const pct = $("bat_pct");
     pct.textContent = soc === null ? "–" : `${Math.round(soc)}%`;
     pct.setAttribute("fill", socColor);
-    $("bat_lbl").textContent = !hasBat ? "Bateria" : charge > MIN_KW ? "A carregar" : discharge > MIN_KW ? "A descarregar" : "Em repouso";
-    const bt = this._batteryTime(discharge > MIN_KW);
+    $("bat_lbl").textContent = !hasBat
+      ? "Bateria"
+      : batMissing
+        ? "sensor?"
+        : charge > MIN_KW
+          ? "A carregar"
+          : discharge > MIN_KW
+            ? "A descarregar"
+            : "Em repouso";
+    // tempo: do helper battery_time, ou calculado pelo cartão com battery_capacity
+    const bt = c.battery_time ? this._batteryTime(discharge > MIN_KW) : this._calcBatteryTime(soc, bat);
     $("bat_time").textContent = bt;
     // com o tempo visível, o estado e a potência descem uma linha
     $("bat_lbl").setAttribute("y", bt ? "300" : "276");

@@ -118,12 +118,17 @@ Up to 6 appliances. Without `appliances`, the five default ones above are shown.
 | `solar_invert` | Invert the solar sensor sign | false |
 | `load_power` | House load sensor; if omitted, load is calculated | calculated |
 | `battery_power` | Battery power sensor (see sign conventions) | – |
+| `battery_charge_power`, `battery_discharge_power` | Alternative to `battery_power`: two sensors, both positive (e.g. Growatt "Battery charging" and "Battery discharging"). No helper needed. If a configured battery sensor doesn't exist, the card shows `sensor?` instead of "Em repouso" | – |
+| `battery_capacity` | Battery capacity in kWh. With it (and no `battery_time`), the card calculates the time itself: time to full while charging, time to `battery_reserve` while discharging | – |
+| `battery_max_soc` | Charge stop level (%) for the time to full | 100 |
+| `battery_avg_minutes` | The calculated time uses the average battery power over the last N minutes (from Home Assistant history), so it doesn't jump with every reading. 0 = current value only | 30 |
+| `battery_charge_efficiency`, `battery_discharge_efficiency` | Losses used in the calculated time | 0.95, 0.9 |
 | `battery_positive` | `discharge` or `charge`: what a positive battery value means | `discharge` |
 | `battery_invert` | Older option: `true` = `battery_positive: charge` | false |
 | `battery_soc` | Battery state of charge (%) | – |
 | `battery_time` | Helper/sensor with the time left until the battery reaches its reserve. Numeric in h (default), min, s or d, a timestamp (time when the reserve is reached), or a ready-made text. Shown right under the battery percentage, at the same size. Shows `sensor?` if the entity doesn't exist and `–` if it is unknown | – |
-| `battery_reserve` | Battery reserve level in % (used with `battery_time_suffix`) | none |
-| `battery_time_suffix` | Add "até X%" after the time (e.g. "3 h 20 min até 15%") | false |
+| `battery_reserve` | Battery reserve level in % (used with `battery_time_suffix` and the calculated time) | none |
+| `battery_time_suffix` | Add "até X%" after the time (e.g. "3h20 até 15%") | false |
 | `battery_time_only_discharging` | Show the time only while the battery is discharging | false |
 | `grid_power` | Grid power sensor (**required**) | – |
 | `grid_positive` | `import` or `export`: what a positive grid value means (see sign conventions) | `import` |
