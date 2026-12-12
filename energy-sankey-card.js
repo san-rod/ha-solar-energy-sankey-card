@@ -9,7 +9,7 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "2.8.1";
+const VERSION = "2.9.1";
 
 const COLORS = {
   solar: "#FACC15",
@@ -167,6 +167,14 @@ class EnergySankeyCard extends HTMLElement {
     return invert ? -v : v;
   }
 
+  // energia em kWh (converte Wh / MWh pela unidade do sensor)
+  _kwh(id) {
+    const v = this._num(id);
+    if (v === null) return null;
+    const unit = (this._state(id).attributes.unit_of_measurement || "kWh").toLowerCase();
+    return unit === "wh" ? v / 1000 : unit === "mwh" ? v * 1000 : v;
+  }
+
   _num(id) {
     const s = this._state(id);
     if (!s) return null;
@@ -235,11 +243,27 @@ class EnergySankeyCard extends HTMLElement {
         ? `<div class="stat" data-entity="${entity}"><span class="lbl"><span class="sdot" style="background:${color}"></span>${label}</span>` +
           `<span class="val" id="${key}">–</span>${extra}</div>`
         : "";
+    // preço da energia (€/kWh): com ele o cartão calcula o custo e a poupança de hoje, sem helpers
+    const price = Number(c.price) > 0;
+    const showCost = !!c.cost_today || (price && !!c.import_today);
+    const showSavings = price && !!c.energy_today && !!c.import_today;
+    // importado e exportado numa só coluna: um título e os dois números por baixo (vermelho = importado, roxo = exportado)
+    const gridVal = (key, entity, color) =>
+      entity ? `<span class="val" data-entity="${entity}"><span class="mdot" style="background:${color}"></span><span id="${key}">–</span></span>` : "";
+    const gridPair =
+      c.import_today || c.export_today
+        ? `<div class="stat"><span class="lbl"><span class="sdot" style="background:linear-gradient(90deg, ${COLORS.gridIn} 50%, ${COLORS.gridOut} 50%)"></span>${c.grid_label || "Imp/Exp"}</span>` +
+          gridVal("import_today", c.import_today, COLORS.gridIn) +
+          gridVal("export_today", c.export_today, COLORS.gridOut) +
+          `</div>`
+        : "";
     const stats = [
-      stat("energy", c.energy_today || c.cost_today, c.energy_label || "Consumo", COLORS.house, c.cost_today ? `<span class="cost" id="cost"></span>` : ""),
+      stat("energy", c.energy_today || c.cost_today, c.energy_label || "Consumo", COLORS.house, showCost ? `<span class="cost" id="cost"></span>` : ""),
       stat("solar_today", c.solar_today, c.solar_label || "Solar", COLORS.solar),
-      stat("import_today", c.import_today, c.import_label || "Importado", COLORS.gridIn),
-      stat("export_today", c.export_today, c.export_label || "Exportado", COLORS.gridOut),
+      gridPair,
+      showSavings
+        ? stat("savings", c.energy_today, c.savings_label || "Poupado", COLORS.battery, `<span class="cost" id="savings_kwh"></span>`)
+        : "",
     ].filter(Boolean);
     const footer = stats.length
       ? `<div class="foot" style="grid-template-columns: repeat(${stats.length}, minmax(0, 1fr))">${stats.join("")}</div>`
@@ -303,6 +327,8 @@ class EnergySankeyCard extends HTMLElement {
   .sdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
   .val { font-size: 15px; color: ${COLORS.text}; white-space: nowrap; }
   .cost { font-size: 12px; color: ${COLORS.muted}; }
+  .foot { align-items: start; }
+  .mdot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: middle; }
 </style>
 <ha-card>
   ${c.title ? `<div class="head"><h2 class="title">${c.title}</h2></div>` : ""}
@@ -510,8 +536,6 @@ class EnergySankeyCard extends HTMLElement {
     if (night || !(set > rise)) {
       for (const id of ["sun_halo", "sun_past", "sun_useful"]) show($(id), false);
       setIcon(sunIcon, "");
-      main.setAttribute("x", S.cx);
-      sub.setAttribute("x", S.cx);
       main.textContent = this._fmtHM((nr - now) / 60000);
       sub.textContent = main.textContent ? "até nascer" : "";
       return;
@@ -535,11 +559,6 @@ class EnergySankeyCard extends HTMLElement {
       sunIcon.style.top = `${(((y - VB.y) / VB.h) * 100).toFixed(2)}%`;
       setIcon(sunIcon, dayIcon, dayColor);
     }
-
-    // o texto do centro afasta-se um pouco do sol quando este está perto das pontas do arco
-    const tx = (S.cx - Math.max(-8, Math.min(8, (x - S.cx) * 0.2))).toFixed(1);
-    main.setAttribute("x", tx);
-    sub.setAttribute("x", tx);
 
     // arco já percorrido (apagado) e luz útil que falta (forte); o resto fica tracejado
     const past = $("sun_past");
@@ -708,10 +727,32 @@ class EnergySankeyCard extends HTMLElement {
       const v = this._num(c.energy_today);
       $("energy").textContent = v === null ? "–" : `${this._fmt(v, c.energy_decimals ?? 1)} ${s.attributes.unit_of_measurement || "kWh"}`;
     }
-    if (c.cost_today && $("cost")) {
-      const s = this._state(c.cost_today);
-      const v = this._num(c.cost_today);
-      $("cost").textContent = v === null ? "–" : `${this._fmt(v)} ${s.attributes.unit_of_measurement || "€"}`;
+    const cur = c.currency || "€";
+    const price = Number(c.price);
+    const imp = this._kwh(c.import_today);
+    if ($("cost")) {
+      if (c.cost_today) {
+        const s = this._state(c.cost_today);
+        const v = this._num(c.cost_today);
+        $("cost").textContent = v === null ? "–" : `${this._fmt(v)} ${s.attributes.unit_of_measurement || cur}`;
+      } else {
+        // custo = energia importada × preço
+        $("cost").textContent = imp === null ? "–" : `${this._fmt(imp * price)} ${cur}`;
+      }
+    }
+    if ($("savings")) {
+      // poupança = energia que a casa não comprou à rede (consumo − importado) × preço + exportado × preço de venda
+      const cons = this._kwh(c.energy_today);
+      const exp = this._kwh(c.export_today) ?? 0;
+      if (cons === null || imp === null) {
+        $("savings").textContent = "–";
+        $("savings_kwh").textContent = "";
+      } else {
+        const own = Math.max(0, cons - imp);
+        const val = own * price + exp * Number(c.export_price ?? 0);
+        $("savings").textContent = `${this._fmt(val)} ${cur}`;
+        $("savings_kwh").textContent = `de ${this._fmt(own, c.energy_decimals ?? 1)} kWh`;
+      }
     }
   }
 }

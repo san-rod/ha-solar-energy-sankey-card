@@ -15,7 +15,7 @@ A custom Home Assistant Lovelace card that shows your home's energy flow in real
   - yellow when there is enough surplus to switch it on,
   - grey when there is not.
 - Band width is proportional to power, and the bands are animated in the direction of the flow. Bands run into the centre of each circle (no gap at the edge) and are never wider than the circle they connect to (`band_ratio`).
-- Footer with today's totals: consumption (and cost), solar, imported and exported energy.
+- Footer with today's totals: consumption (and cost), solar, imported and exported energy (one "Imp/Exp" column with both numbers: red dot = imported, purple dot = exported), and **money saved today**. With `price` set, the card calculates the cost and the savings itself — no helpers needed.
 - Tap any circle or total to open that entity's history.
 
 > The card's labels are in Portuguese (e.g. "Casa", "Rede · a exportar"). The footer labels can be changed with the `*_label` options.
@@ -129,11 +129,14 @@ Up to 6 appliances. Without `appliances`, the five default ones above are shown.
 | `grid_positive` | `import` or `export`: what a positive grid value means (see sign conventions) | `import` |
 | `grid_invert` | Older option: `true` = `grid_positive: export` | false |
 | `energy_today` | Daily consumption (kWh) | – |
-| `cost_today` | Daily cost, shown under the consumption | – |
+| `cost_today` | Daily cost sensor, shown under the consumption (overrides the cost calculated from `price`) | – |
 | `solar_today` | Daily solar production (kWh) | – |
-| `import_today` | Daily energy imported from the grid (kWh) | – |
+| `import_today` | Daily energy imported from the grid (kWh or Wh) | – |
 | `export_today` | Daily energy exported to the grid (kWh) | – |
-| `energy_label`, `solar_label`, `import_label`, `export_label` | Footer labels | Consumo, Solar, Importado, Exportado |
+| `price` | What you pay per kWh from the grid. Enables the calculated cost (imported × price, shown under the consumption when `cost_today` is not set) and the **Poupado** (saved) total: (consumption − imported) × price + exported × `export_price` | – |
+| `export_price` | What you get per kWh exported | 0 |
+| `currency` | Currency symbol for the calculated values | € |
+| `energy_label`, `solar_label`, `grid_label`, `savings_label` | Footer labels | Consumo, Solar, Imp/Exp, Poupado |
 | `energy_decimals` | Decimal places of the daily totals | 1 |
 | `ignore_below` | Values up to this limit (kW) are still shown, but don't change colours or draw bands | 0.02 |
 | `battery_deadband` | Separate limit for the battery only | same as `ignore_below` |
