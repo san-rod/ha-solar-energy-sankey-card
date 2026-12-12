@@ -2,15 +2,19 @@
 
 A custom Home Assistant Lovelace card that shows your home's energy flow in real time, drawn as animated sankey bands.
 
-- **Solar** on top, with a ring showing current production as a share of your panels' peak power (kWp).
+- **Solar** on top, with a ring showing current production as a share of your panels' peak power (kWp), and a weather icon (sunny, partly cloudy, cloudy, rain, night…) from your weather entity next to the label.
+- **Sun arc** in the top-left corner, from sunrise to sunset, with today's sunrise and sunset times:
+  - the weather icon rides the arc at the sun's current place in the day, and the arc takes the weather colour (yellow = sunny, pale yellow = partly cloudy, grey = cloudy, blue = rain);
+  - the bright part of the arc is the **useful light left for production** (sun above `useful_elevation`, 10° by default), and the centre shows how long that is (e.g. "5h20 luz útil");
+  - after that it shows the time until sunset ("até ao pôr"), and at night the time until sunrise ("até nascer").
 - **House** in the centre, with the current load inside.
 - **Battery** on the left, with a state-of-charge ring coloured red / yellow / green, and the time left until the reserve level while discharging.
-- **Grid** at the bottom: purple when importing, red when exporting.
+- **Grid** at the bottom: red when importing, purple when exporting.
 - **Appliances** on the right (EV charger, washing machine, dishwasher, water heater, AC, …):
   - blue with a sankey band while running,
   - yellow when there is enough surplus to switch it on,
   - grey when there is not.
-- Band width is proportional to power, and the bands are animated in the direction of the flow.
+- Band width is proportional to power, and the bands are animated in the direction of the flow. Bands run into the centre of each circle (no gap at the edge) and are never wider than the circle they connect to (`band_ratio`).
 - Footer with today's totals: consumption (and cost), solar, imported and exported energy.
 - Tap any circle or total to open that entity's history.
 
@@ -135,6 +139,10 @@ Up to 6 appliances. Without `appliances`, the five default ones above are shown.
 | `battery_deadband` | Separate limit for the battery only | same as `ignore_below` |
 | `scale` | Band width in pixels per kW | 14 |
 | `max_band` | Maximum band width in pixels | 44 |
+| `band_ratio` | Maximum band width as a share of the diameter of the smallest circle it connects (0.2–1). Lower = thinner bands into the appliance circles | 0.75 |
+| `weather_entity` | Weather entity for the icon next to "Solar" (current condition). `false` hides it | `weather.forecast_home` |
+| `sun_entity` | Sun entity for the sun arc. `false` hides it | `sun.sun` |
+| `useful_elevation` | Sun elevation (°) above which light counts as useful for production. Calculated from your Home Assistant latitude/longitude | 10 |
 | `soc_low` / `soc_mid` | Battery colour limits (red below `soc_low`, yellow below `soc_mid`, green above) | 20 / 50 |
 | `surplus_include_battery` | Count battery charging as surplus for the appliances | true |
 | `title` | Title at the top of the card | none |

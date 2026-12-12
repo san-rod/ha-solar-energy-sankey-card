@@ -9,14 +9,14 @@
  *   grid_power     > 0 = a importar da rede, < 0 = a exportar
  */
 
-const VERSION = "2.6.0";
+const VERSION = "2.8.1";
 
 const COLORS = {
   solar: "#FACC15",
   battery: "#4ADE80",
   house: "#60A5FA",
-  gridIn: "#A78BFA",
-  gridOut: "#F87171",
+  gridIn: "#F87171", // importar da rede: vermelho
+  gridOut: "#A78BFA", // exportar para a rede: roxo
   idle: "#555555",
   track: "#2a2a2a",
   text: "#f2f2f2",
@@ -38,6 +38,44 @@ const DEFAULT_APPLIANCES = [
 const APP_X = 372;
 // área útil do desenho (sem margens vazias)
 const VB = { x: 28, y: 28, w: 366, h: 336 };
+// raio das bolas (as faixas entram até ao centro e nunca são mais largas do que band_ratio × diâmetro)
+const R = { solar: 30, house: 46, battery: 34, grid: 30, app: 17 };
+
+// tempo (estado da entidade weather) -> ícone e cor
+const WEATHER = {
+  sunny: ["mdi:weather-sunny", COLORS.solar],
+  "clear-night": ["mdi:weather-night", "#CBD5E1"],
+  partlycloudy: ["mdi:weather-partly-cloudy", "#FDE68A"],
+  cloudy: ["mdi:weather-cloudy", "#9CA3AF"],
+  fog: ["mdi:weather-fog", "#9CA3AF"],
+  windy: ["mdi:weather-windy", "#9CA3AF"],
+  "windy-variant": ["mdi:weather-windy-variant", "#9CA3AF"],
+  rainy: ["mdi:weather-rainy", "#93C5FD"],
+  pouring: ["mdi:weather-pouring", "#93C5FD"],
+  hail: ["mdi:weather-hail", "#93C5FD"],
+  snowy: ["mdi:weather-snowy", "#E5E7EB"],
+  "snowy-rainy": ["mdi:weather-snowy-rainy", "#E5E7EB"],
+  lightning: ["mdi:weather-lightning", "#FBBF24"],
+  "lightning-rainy": ["mdi:weather-lightning-rainy", "#93C5FD"],
+  exceptional: ["mdi:alert-circle-outline", "#F87171"],
+};
+// arco do sol (canto superior esquerdo): centro, raios e linha do horizonte
+const SUN = { cx: 80, cy: 78, rx: 42, ry: 32 };
+
+// elevação do sol (graus) num instante, pela latitude/longitude do HA (fórmula simplificada, erro < 1°)
+function sunElevation(ms, lat, lon) {
+  const rad = Math.PI / 180;
+  const d = ms / 864e5 - 10957.5; // dias desde J2000.0
+  const g = (357.529 + 0.98560028 * d) * rad;
+  const L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+  const e = (23.439 - 3.6e-7 * d) * rad;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+  const dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const H = (280.46061837 + 360.98564736629 * d + lon) * rad - ra;
+  return Math.asin(Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(H)) / rad;
+}
+// ícone do tempo ao lado do texto "Solar"
+const WX = { x: 297, y: 45 };
 
 function applianceIcon(type, x, y) {
   switch (type) {
@@ -71,6 +109,10 @@ class EnergySankeyCard extends HTMLElement {
       soc_low: 20,
       soc_mid: 50,
       surplus_include_battery: true,
+      band_ratio: 0.75,
+      weather_entity: "weather.forecast_home",
+      sun_entity: "sun.sun",
+      useful_elevation: 10,
       ...config,
     };
     const apps = this._config.appliances ?? DEFAULT_APPLIANCES;
@@ -161,6 +203,13 @@ class EnergySankeyCard extends HTMLElement {
     return txt ? `${txt}${suffix}` : "";
   }
 
+  // formato curto para o arco do sol: "7h07", "0h38"
+  _fmtHM(min) {
+    if (!(min > 0)) return "";
+    min = Math.round(min);
+    return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}`;
+  }
+
   _fmtMin(min) {
     if (!(min > 0)) return "";
     min = Math.round(min);
@@ -214,6 +263,26 @@ class EnergySankeyCard extends HTMLElement {
     </g>`
       )
       .join("");
+    const pos = (x, y) => `left:${(((x - VB.x) / VB.w) * 100).toFixed(2)}%;top:${(((y - VB.y) / VB.h) * 100).toFixed(2)}%`;
+    const wxIcon = c.weather_entity
+      ? `<ha-icon id="wx" class="wxicon" data-entity="${c.weather_entity}" style="${pos(WX.x, WX.y)}"></ha-icon>`
+      : "";
+    const S = SUN;
+    const sunSvg = c.sun_entity
+      ? `<g id="sun_g" class="node" data-entity="${c.sun_entity}" style="display:none">
+      <rect x="${S.cx - S.rx - 12}" y="${S.cy - S.ry - 12}" width="${2 * S.rx + 24}" height="${S.ry + 28}" fill="transparent"/>
+      <line x1="${S.cx - S.rx - 10}" y1="${S.cy}" x2="${S.cx + S.rx + 10}" y2="${S.cy}" stroke="#333" stroke-width="1"/>
+      <path d="M${S.cx - S.rx} ${S.cy} A${S.rx} ${S.ry} 0 0 1 ${S.cx + S.rx} ${S.cy}" fill="none" stroke="#3d3d3d" stroke-width="1.5" stroke-dasharray="2 4" stroke-linecap="round"/>
+      <path id="sun_past" fill="none" stroke-opacity=".35" stroke-width="1.5" stroke-linecap="round"/>
+      <path id="sun_useful" fill="none" stroke-width="2.5" stroke-linecap="round"/>
+      <circle id="sun_halo" r="12"/>
+      <text id="sun_main" x="${S.cx}" y="${S.cy - 12}" fill="${COLORS.text}" font-size="12.5" font-weight="500" text-anchor="middle"></text>
+      <text id="sun_sub" x="${S.cx}" y="${S.cy - 3}" fill="${COLORS.muted}" font-size="9" text-anchor="middle"></text>
+      <text id="sun_rise" x="${S.cx - S.rx - 6}" y="${S.cy + 13}" fill="${COLORS.muted}" font-size="10" text-anchor="start"></text>
+      <text id="sun_set" x="${S.cx + S.rx + 6}" y="${S.cy + 13}" fill="${COLORS.muted}" font-size="10" text-anchor="end"></text>
+    </g>`
+      : "";
+    const sunIcon = c.sun_entity ? `<ha-icon id="sun_icon" class="skyicon"></ha-icon>` : "";
 
     this.shadowRoot.innerHTML = `
 <style>
@@ -223,6 +292,8 @@ class EnergySankeyCard extends HTMLElement {
   svg { display: block; width: 100%; height: auto; overflow: visible; }
   .flowbox { position: relative; }
   .appicon { position: absolute; transform: translate(-50%, -50%); --mdc-icon-size: 20px; width: 20px; height: 20px; display: flex; pointer-events: none; }
+  .wxicon { position: absolute; transform: translate(-50%, -50%); --mdc-icon-size: 20px; width: 20px; height: 20px; display: none; cursor: pointer; }
+  .skyicon { position: absolute; transform: translate(-50%, -50%); --mdc-icon-size: 18px; width: 18px; height: 18px; display: none; pointer-events: none; }
   .node { cursor: pointer; }
   .shine { animation: shine 1.4s linear infinite; }
   @keyframes shine { from { stroke-dashoffset: 26; } to { stroke-dashoffset: 0; } }
@@ -249,6 +320,7 @@ class EnergySankeyCard extends HTMLElement {
     </defs>
     ${appBands}
     ${band("b_sh", "g_sh")}${band("b_sb", "g_sb")}${band("b_bh", "g_bh")}${band("b_hb", "g_hb")}${band("b_gh", "g_gh")}${band("b_hg", "g_hg")}
+    ${sunSvg}
 
     <g class="node" data-entity="${c.solar_power || ""}">
       <circle cx="210" cy="62" r="30" fill="#161616" stroke="${COLORS.track}" stroke-width="4"/>
@@ -287,6 +359,8 @@ class EnergySankeyCard extends HTMLElement {
     </g>
   </svg>
   ${appMdi}
+  ${wxIcon}
+  ${sunIcon}
   </div>
   ${footer}
 </ha-card>`;
@@ -304,15 +378,15 @@ class EnergySankeyCard extends HTMLElement {
 
   /* ---------- atualização (a cada mudança de estado) ---------- */
 
-  _setBand(id, d, kw) {
+  // as faixas começam e acabam no centro das bolas (ficam por baixo delas), sem espaço junto à borda
+  _setBand(id, d, kw, w = this._width(kw)) {
     const a = this.shadowRoot.getElementById(id);
     const b = this.shadowRoot.getElementById(id + "s");
-    if (!(kw > MIN_KW)) {
+    if (!(kw > MIN_KW) || !(w > 0)) {
       a.style.display = "none";
       b.style.display = "none";
       return;
     }
-    const w = this._width(kw);
     for (const el of [a, b]) {
       if (el.getAttribute("d") !== d) el.setAttribute("d", d);
       el.setAttribute("stroke-width", w.toFixed(1));
@@ -320,9 +394,173 @@ class EnergySankeyCard extends HTMLElement {
     }
   }
 
-  _width(kw) {
+  // largura em px; limit = largura máxima para caber na bola mais pequena da ligação
+  _width(kw, limit = Infinity) {
     if (!(kw > MIN_KW)) return 0;
-    return Math.max(3, Math.min(kw * this._config.scale, this._config.max_band));
+    return Math.max(3, Math.min(kw * this._config.scale, this._config.max_band, limit));
+  }
+
+  // largura máxima de uma faixa que entra numa bola de raio r
+  _fit(r) {
+    const ratio = Math.max(0.2, Math.min(Number(this._config.band_ratio) || 0.75, 1));
+    return 2 * r * ratio;
+  }
+
+  _hhmm(ms) {
+    const opts = { hour: "2-digit", minute: "2-digit", hour12: false };
+    try {
+      return new Date(ms).toLocaleTimeString("pt-PT", { ...opts, timeZone: this._hass.config?.time_zone });
+    } catch (e) {
+      return new Date(ms).toLocaleTimeString("pt-PT", opts);
+    }
+  }
+
+  // janela de "luz útil" do dia: entre a hora a que o sol sobe acima de useful_elevation e a hora a que desce abaixo
+  _usefulWindow(rise, set) {
+    const c = this._config;
+    const thr = Number(c.useful_elevation ?? 10);
+    const key = `${rise}|${set}|${thr}`;
+    if (this._uw && this._uw.key === key) return this._uw.val;
+    const lat = Number(this._hass.config?.latitude);
+    const lon = Number(this._hass.config?.longitude);
+    let val;
+    if (isNaN(lat) || isNaN(lon)) {
+      // sem coordenadas: aproximação (1 h depois do nascer até 1 h antes do pôr)
+      val = set - rise > 2 * 36e5 ? { start: rise + 36e5, end: set - 36e5 } : null;
+    } else {
+      const step = 5 * 60000;
+      let prevT = rise;
+      let prevE = sunElevation(rise, lat, lon);
+      let start = null;
+      let end = null;
+      for (let t = rise + step; t <= set + step; t += step) {
+        const e = sunElevation(t, lat, lon);
+        const at = prevT + ((thr - prevE) / (e - prevE || 1e-9)) * (t - prevT); // interpolação linear
+        if (start === null && prevE < thr && e >= thr) start = at;
+        if (start !== null && prevE >= thr && e < thr) end = at;
+        prevT = t;
+        prevE = e;
+      }
+      val = start !== null && end !== null ? { start, end } : null;
+    }
+    this._uw = { key, val };
+    return val;
+  }
+
+  // ícone do tempo (estado atual da entidade weather) ao lado de "Solar" e no arco do sol (sun.sun)
+  _updateSky() {
+    const c = this._config;
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const sun = this._state(c.sun_entity);
+    const night = sun ? sun.state === "below_horizon" : false;
+    const w = this._state(c.weather_entity);
+    const cond = w ? String(w.state) : "";
+    let [icon, color] = WEATHER[cond] || ["", ""];
+    if (cond === "partlycloudy" && night) [icon, color] = ["mdi:weather-night-partly-cloudy", "#CBD5E1"];
+    const setIcon = (el, ic, col) => {
+      if (!el) return;
+      if (!ic) {
+        el.style.display = "none";
+        return;
+      }
+      if (el.getAttribute("icon") !== ic) el.setAttribute("icon", ic);
+      el.style.color = col;
+      el.style.display = "flex";
+    };
+
+    const wx = $("wx");
+    if (wx) {
+      setIcon(wx, icon, color);
+      wx.title = cond;
+    }
+
+    const g = $("sun_g");
+    if (!g) return;
+    const sunIcon = $("sun_icon");
+    const nr = sun ? Date.parse(sun.attributes.next_rising) : NaN;
+    const ns = sun ? Date.parse(sun.attributes.next_setting) : NaN;
+    if (isNaN(nr) || isNaN(ns)) {
+      g.style.display = "none";
+      setIcon(sunIcon, "");
+      return;
+    }
+    g.style.display = "";
+    // de dia: pôr do sol de hoje = next_setting; nascer de hoje ≈ next_rising − 1 dia
+    // de noite: próximo nascer e pôr do sol
+    const now = Date.now();
+    const rise = night ? nr : nr - 864e5;
+    const set = ns;
+    $("sun_rise").textContent = this._hhmm(rise);
+    $("sun_set").textContent = this._hhmm(set);
+    const S = SUN;
+    const show = (el, on) => (el.style.display = on ? "" : "none");
+    const fracOf = (t) => Math.max(0, Math.min((t - rise) / (set - rise), 1));
+    const pt = (f) => {
+      const th = Math.PI * (1 - f);
+      return [(S.cx + S.rx * Math.cos(th)).toFixed(1), (S.cy - S.ry * Math.sin(th)).toFixed(1)];
+    };
+    const arc = (f0, f1) => {
+      const [x0, y0] = pt(f0);
+      const [x1, y1] = pt(f1);
+      return `M${x0} ${y0} A${S.rx} ${S.ry} 0 0 1 ${x1} ${y1}`;
+    };
+    const main = $("sun_main");
+    const sub = $("sun_sub");
+
+    if (night || !(set > rise)) {
+      for (const id of ["sun_halo", "sun_past", "sun_useful"]) show($(id), false);
+      setIcon(sunIcon, "");
+      main.setAttribute("x", S.cx);
+      sub.setAttribute("x", S.cx);
+      main.textContent = this._fmtHM((nr - now) / 60000);
+      sub.textContent = main.textContent ? "até nascer" : "";
+      return;
+    }
+
+    // cor do sol e do arco conforme o tempo (sol, pouco nublado, nublado, chuva…)
+    const dayCond = cond === "clear-night" ? "sunny" : cond;
+    const [dayIcon, dayColor] = WEATHER[dayCond] || WEATHER.sunny;
+    const bright = dayCond === "sunny" || !WEATHER[dayCond] ? 1 : dayCond === "partlycloudy" ? 0.8 : 0.55;
+
+    const f = fracOf(now);
+    const [x, y] = pt(f);
+    const halo = $("sun_halo");
+    halo.setAttribute("cx", x);
+    halo.setAttribute("cy", y);
+    halo.setAttribute("fill", dayColor);
+    halo.setAttribute("fill-opacity", (0.22 * bright).toFixed(2));
+    show(halo, true);
+    if (sunIcon) {
+      sunIcon.style.left = `${(((x - VB.x) / VB.w) * 100).toFixed(2)}%`;
+      sunIcon.style.top = `${(((y - VB.y) / VB.h) * 100).toFixed(2)}%`;
+      setIcon(sunIcon, dayIcon, dayColor);
+    }
+
+    // o texto do centro afasta-se um pouco do sol quando este está perto das pontas do arco
+    const tx = (S.cx - Math.max(-8, Math.min(8, (x - S.cx) * 0.2))).toFixed(1);
+    main.setAttribute("x", tx);
+    sub.setAttribute("x", tx);
+
+    // arco já percorrido (apagado) e luz útil que falta (forte); o resto fica tracejado
+    const past = $("sun_past");
+    past.setAttribute("stroke", dayColor);
+    past.setAttribute("d", arc(0, f));
+    show(past, f > 0.01);
+    const uw = this._usefulWindow(rise, set);
+    const useful = $("sun_useful");
+    const u0 = uw ? Math.max(now, uw.start) : null;
+    if (uw && uw.end > u0) {
+      useful.setAttribute("stroke", dayColor);
+      useful.setAttribute("stroke-opacity", (0.95 * bright).toFixed(2));
+      useful.setAttribute("d", arc(fracOf(u0), fracOf(uw.end)));
+      show(useful, true);
+      main.textContent = this._fmtHM((uw.end - u0) / 60000);
+      sub.textContent = "luz útil";
+    } else {
+      show(useful, false);
+      main.textContent = this._fmtHM((set - now) / 60000);
+      sub.textContent = main.textContent ? "até ao pôr" : "";
+    }
   }
 
   _update() {
@@ -365,18 +603,26 @@ class EnergySankeyCard extends HTMLElement {
     const otherToBat = charge - solarToBat; // carga vinda da rede (passa pela casa)
     const solarToHouse = pv - solarToBat; // inclui o excedente que segue para a rede
 
-    // faixas do solar lado a lado
-    const wsb = this._width(solarToBat);
-    const wsh = this._width(solarToHouse);
+    // faixas do solar lado a lado; juntas nunca passam de band_ratio × diâmetro da bola do solar
+    const solarFit = this._fit(R.solar);
+    let wsb = this._width(solarToBat, solarFit);
+    let wsh = this._width(solarToHouse, solarFit);
+    if (wsb + wsh > solarFit) {
+      const f = solarFit / (wsb + wsh);
+      wsb *= f;
+      wsh *= f;
+    }
     const x0 = 210 - (wsb + wsh) / 2;
-    const xb = x0 + wsb / 2;
-    const xh = x0 + wsb + wsh / 2;
-    this._setBand("b_sb", `M${xb.toFixed(1)} 92 C${xb.toFixed(1)} 140 70 118 70 162`, solarToBat);
-    this._setBand("b_sh", `M${xh.toFixed(1)} 92 L${xh.toFixed(1)} 154`, solarToHouse);
-    this._setBand("b_bh", "M104 196 L168 196", discharge);
-    this._setBand("b_hb", "M168 196 L104 196", otherToBat);
-    this._setBand("b_gh", "M210 300 L210 238", gridIn);
-    this._setBand("b_hg", "M210 238 L210 300", gridOut);
+    const xb = (x0 + wsb / 2).toFixed(1);
+    const xh = (x0 + wsb + wsh / 2).toFixed(1);
+    const batFit = this._fit(R.battery);
+    const gridFit = this._fit(R.grid);
+    this._setBand("b_sb", `M${xb} 62 L${xb} 92 C${xb} 140 70 118 70 162 L70 196`, solarToBat, wsb);
+    this._setBand("b_sh", `M${xh} 62 L${xh} 196`, solarToHouse, wsh);
+    this._setBand("b_bh", "M70 196 L210 196", discharge, this._width(discharge, batFit));
+    this._setBand("b_hb", "M210 196 L70 196", otherToBat, this._width(otherToBat, batFit));
+    this._setBand("b_gh", "M210 330 L210 196", gridIn, this._width(gridIn, gridFit));
+    this._setBand("b_hg", "M210 196 L210 330", gridOut, this._width(gridOut, gridFit));
 
     // solar
     const solarOn = pv > MIN_KW;
@@ -387,6 +633,9 @@ class EnergySankeyCard extends HTMLElement {
     $("solar_icon").setAttribute("stroke", solarOn ? COLORS.solar : COLORS.idle);
     $("solar_val").textContent = c.solar_power ? `${this._fmt(pvRaw)} kW` : "–";
     $("solar_pct").textContent = c.solar_power ? `${Math.round(frac * 100)}% de ${String(c.solar_max).replace(".", ",")} kWp` : "";
+
+    // tempo e posição do sol
+    this._updateSky();
 
     // casa
     $("load_val").textContent = `${this._fmt(load)} kW`;
@@ -430,7 +679,12 @@ class EnergySankeyCard extends HTMLElement {
         else kw = Math.max(0, this._kw(a.entity, false) ?? 0);
       }
       const on = kw > Math.max(a.on_threshold, ig);
-      this._setBand(`b_a${i}`, `M254 196 C300 196 318 ${a.y} 355 ${a.y}`, on ? kw : 0);
+      this._setBand(
+        `b_a${i}`,
+        `M210 196 L254 196 C300 196 318 ${a.y} 355 ${a.y} L${APP_X} ${a.y}`,
+        on ? kw : 0,
+        this._width(on ? kw : 0, this._fit(R.app))
+      );
       const color = on ? COLORS.house : surplus >= a.power ? COLORS.solar : "#3a3a3a";
       const iconColor = on ? "#e8e8e8" : surplus >= a.power ? COLORS.solar : "#6b6b6b";
       $(`a${i}_c`).setAttribute("stroke", color);
